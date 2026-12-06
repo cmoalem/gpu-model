@@ -74,8 +74,8 @@ gpu-model --help     the engine table, generated from your config
 `status` prints exactly this — the widget parses it:
 
 ```
-exl3         inactive   since
-strata       inactive   since
+exl3         inactive   since -
+strata       inactive   since -
 tensorfold   active     since Sun 2026-12-06 22:41:12 +04
 23690 MiB used · 20.9 W · 52 °C
 ```
@@ -167,9 +167,9 @@ truth:
 - **same engine, new model id** — the row follows `--help`
 
 Which makes the `--help` table an API, not prose. Its shape: rows indented by two
-spaces, columns separated by **two or more spaces**, `toggle  model  what-it-is
-comment`. `Model.js` holds only optional friendly labels — a toggle with no entry
-still works and shows its raw id, which is the same thing you type.
+spaces, columns separated by **two or more spaces** — `toggle`, `model`,
+`what it is`, `comment`. `Model.js` holds only optional friendly labels; a toggle
+with no entry still works and shows its raw id, which is the same thing you type.
 
 ## Living with it
 
@@ -194,7 +194,7 @@ Worth knowing, since the space is not empty:
   one-GPU-one-service idea for a multi-GPU box, as Podman quadlets plus an
   arbiter script.
 - **[omarchy-nvidia](https://github.com/dimapanov/omarchy-nvidia)**,
-  **[omarchy-hwmon](https://github.com/GrootAiInfinity/omarchy-hwmon)**, 
+  **[omarchy-hwmon](https://github.com/GrootAiInfinity/omarchy-hwmon)**,
   **[topstats](https://github.com/KaplanHalil/omarchy-topstats)** — GPU
   telemetry, not switching.
 - **[omarchy-gpu-switch](https://github.com/f-iacono/omarchy-gpu-switch)** —
