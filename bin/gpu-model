@@ -5,13 +5,14 @@
 # the same port, so clients never change: the served model id tells them which
 # engine is up. This starts one, stops the rest, and waits for it to answer.
 #
-# The engine list is not in this file. It is in $GPU_MODEL_CONFIG, one line per
-# engine; adding an engine means a line there and a Conflicts= drop-in on the
-# other units. `gpu-model check` verifies the second half, because this script
-# cannot stop a unit somebody started by hand.
+# The engine list is DEFAULT_ENGINES below, one line per engine. Put your own in
+# $GPU_MODEL_CONFIG and it replaces that list - no editing of this script, and no
+# second file if the defaults already fit. Adding an engine also means a
+# Conflicts= drop-in on every other unit; `gpu-model check` verifies that,
+# because this script cannot stop a unit somebody started by hand.
 set -euo pipefail
 
-VERSION="1.0.0"
+VERSION="1.1.0"
 CONFIG="${GPU_MODEL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/gpu-model/engines.conf}"
 PORT=8888
 TIMEOUT=480
@@ -22,10 +23,25 @@ HOST=127.0.0.1
 # with "Failed to connect to bus", so it is the one thing that has to be set.
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
+# The box this was written on, filtered at run time to the units that actually
+# exist here. Toggle|unit|served-model-id|readiness-path|label|aliases.
+# `gpu-model config` prints this, ready to save as $GPU_MODEL_CONFIG and edit.
+DEFAULT_ENGINES='
+exl3|exl3.service|qwen3.8-27b-exl3-4.0bpw|/v1/models|EXL3 27B 4.0bpw|-
+exl3-abl|exl3-abliterated.service|huihui-qwen3.8-27b-abliterated-exl3-4.0bpw|/v1/models|EXL3 27B abliterated|abl, abliterated
+strata|strata.service|qwen3.8-flash-next-iq3_s|/health|Flash-Next IQ3_S|iq3s
+maya|maya.service|inkling-2-mini|/health|Maya Inkling|-
+qwen4|strata-qwen4.service|qwen4-35b-a3b-iq4_xs|/v1/models|Qwen4 35B|35b
+qwen4-loop|strata-qwen4-loop.service|qwen4-35b-a3b-ud-iq4_xs|/v1/models|Qwen4 35B Loop|loop
+balanced|strata-balanced.service|qwen4-35b-a3b-balanced|/v1/models|Qwen4 35B Balanced|bal
+tensorfold|tensorfold-fitq.service|Qwen4-35B-A3B-3.20bpw|/health|Qwen4 35B TensorFold|tf, fitq
+'
+
 names=() units=() models=() paths=() labels=() aliases=()
 declare -A index_of=() alias_of=()
-CONFIG_OK=0     # the file exists and parses
-CONFIG_EMPTY=0  # ... but has no engines in it yet
+CONFIG_EMPTY=0    # the list came out with no engines in it
+CONFIG_SOURCE=""  # "file" or "defaults" - what the list above came from
+SKIPPED=()        # built-in engines dropped because their unit is not here
 
 die() { echo "gpu-model: $*" >&2; exit 1; }
 
@@ -37,22 +53,33 @@ trim() {
 }
 
 require_config() {
-  if (( ! CONFIG_OK )); then
-    die "no engine list at $CONFIG
-  copy examples/engines.conf there and add one line per engine,
-  or point GPU_MODEL_CONFIG at your own file"
+  if (( ! CONFIG_EMPTY )); then return 0; fi
+  if [[ $CONFIG_SOURCE == defaults ]]; then
+    die "no engines: none of the built-in units exist on this box
+  write a list of your own:  gpu-model config > $CONFIG"
   fi
-  if (( CONFIG_EMPTY )); then
-    die "$CONFIG: no engines defined - uncomment one line per engine"
-  fi
+  die "$CONFIG: no engines defined - uncomment one line per engine"
 }
 
 load_config() {
-  if [[ ! -r $CONFIG ]]; then return 0; fi
-  CONFIG_OK=1
-
-  local line name unit model path label alias n=0 a
+  local line name unit model path label alias n=0 a rest
   local -a parts
+  local from_defaults=0
+  local -A installed=()
+
+  if [[ -r $CONFIG ]]; then
+    CONFIG_SOURCE="file"
+  else
+    # No list of your own: use the built-in one, but only the engines whose unit
+    # exists here, so a stranger's fresh install shows nothing instead of eight
+    # rows pointing at units they never installed.
+    CONFIG_SOURCE="defaults"
+    from_defaults=1
+    while read -r rest _; do installed[$rest]=1; done < <(
+      systemctl --user list-unit-files --type=service --no-legend 2>/dev/null || true
+    )
+  fi
+
   while IFS= read -r line || [[ -n $line ]]; do
     n=$((n + 1))
     line=${line%$'\r'}
@@ -75,6 +102,12 @@ load_config() {
     name=$(trim "$name"); unit=$(trim "$unit"); model=$(trim "$model")
     path=$(trim "$path"); label=$(trim "$label"); alias=$(trim "$alias")
 
+    # The built-in list is a reference box; skip what is not installed here.
+    if (( from_defaults )) && (( ${#installed[@]} > 0 )) && [[ -z ${installed[$unit]:-} ]]; then
+      SKIPPED+=("$name")
+      continue
+    fi
+
     [[ $name =~ ^[a-z0-9][a-z0-9._-]*$ ]] || die "$CONFIG:$n: bad toggle name '$name' (lowercase, digits, . _ -)"
     [[ $unit == *.service ]] || die "$CONFIG:$n: '$unit' is not a .service unit"
     [[ -n $model ]] || die "$CONFIG:$n: no served model id for '$name'"
@@ -96,7 +129,7 @@ load_config() {
         alias_of[$a]=$name
       done
     fi
-  done <"$CONFIG"
+  done < <(if (( from_defaults )); then printf '%s\n' "$DEFAULT_ENGINES"; else cat -- "$CONFIG"; fi)
 
   if (( ${#names[@]} == 0 )); then CONFIG_EMPTY=1; fi
 }
@@ -126,7 +159,7 @@ EOF
 
   printf '  %-*s  %-*s  %-*s  %s\n' "$idw" "toggle" "$mw" "model" "$lw" "what it is" "comment"
   printf '  %s  %s  %s  %s\n' "$d_id" "$d_m" "$d_l" "-------"
-  if (( CONFIG_OK )); then
+  if (( ! CONFIG_EMPTY )); then
     for i in "${!names[@]}"; do
       extra="-"
       if [[ ${aliases[i]} != "-" ]]; then extra="aliases: ${aliases[i]}"; fi
@@ -135,6 +168,10 @@ EOF
     done
   else
     printf '  %-*s  %-*s  %-*s  %s\n' "$idw" "-" "$mw" "-" "$lw" "(none configured)" "-"
+  fi
+  if (( ${#SKIPPED[@]} > 0 )); then
+    echo
+    echo "  skipped from the built-in list, no such unit here: ${SKIPPED[*]}"
   fi
 
   cat <<EOF
@@ -145,9 +182,10 @@ other commands:
   check       verify every unit Conflicts= every other one (the single-tenant rule)
   --help, -h  this text
 
-config      $CONFIG
+list        $(if [[ $CONFIG_SOURCE == file ]]; then echo "$CONFIG"; else echo "built-in defaults (no $CONFIG)"; fi)
             toggle|unit|served-model-id|readiness-path|label|aliases
             settings: port=$PORT  timeout=$TIMEOUT  host=$HOST
+            write your own list:  gpu-model config > $CONFIG
 
 notes:
   - the GPU is single-tenant: starting one engine stops the others (mutual
@@ -160,17 +198,21 @@ notes:
     has still loaded
 EOF
 
-  if (( CONFIG_OK && CONFIG_EMPTY )); then
+  if (( CONFIG_EMPTY )); then
     echo
-    echo "no engines yet: $CONFIG exists but every line is a comment."
-    echo "uncomment one line per engine, starting with examples/engines.conf."
+    if [[ $CONFIG_SOURCE == defaults ]]; then
+      echo "no engines: none of the built-in units exist on this box."
+      echo "write a list of your own:  gpu-model config > $CONFIG"
+    else
+      echo "no engines yet: $CONFIG exists but every line is a comment."
+    fi
   fi
 }
 
 usage() {
   local t
   {
-    echo "usage: gpu-model <toggle> | status | stop | check | --help"
+    echo "usage: gpu-model <toggle> | status | stop | check | config | --help"
     printf 'toggles:'
     for t in "${names[@]}"; do printf ' %s' "$t"; done
     echo
@@ -210,6 +252,8 @@ gpu_line() {  # VRAM in use, board power, die temperature - one line, if there i
            --format=csv,noheader,nounits 2>/dev/null | head -n1) || return 0
   [[ -n $line ]] || return 0
   IFS=',' read -r m p t <<<"$line"
+  # nvidia-smi pads every field after the first with a space: "19822, 20.92, 53.53"
+  m=$(trim "$m"); p=$(trim "$p"); t=$(trim "$t")
   if [[ $m =~ ^[0-9.]+$ && $p =~ ^[0-9.]+$ && $t =~ ^[0-9.]+$ ]]; then
     printf '%.0f MiB used · %.1f W · %.0f °C\n' "$m" "$p" "$t"
   else
@@ -285,11 +329,28 @@ do_check() {
   return "$bad"
 }
 
+# Print the engine list this box is running on, ready to save and edit. Uses the
+# built-in defaults, not the filtered set: you want the whole list to trim down.
+do_config() {
+  cat <<EOF
+# gpu-model engine list - one line per engine:
+#   toggle|unit|served-model-id|readiness-path|label|aliases
+#
+# Settings, optional and anywhere in the file:
+#   port = 8888   timeout = 480   host = 127.0.0.1
+#
+# Save as $CONFIG (or point GPU_MODEL_CONFIG at it). Until you do, gpu-model
+# uses its built-in list, keeping only the engines whose unit exists here.
+EOF
+  printf '%s\n' "$DEFAULT_ENGINES"
+}
+
 load_config
 
 case "${1:-status}" in
   -h|--help|help) show_help ;;
   -V|--version)   echo "gpu-model $VERSION" ;;
+  config)         do_config ;;
   status)         require_config; do_status ;;
   stop)           require_config; do_stop ;;
   check)          require_config; do_check ;;

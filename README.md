@@ -33,11 +33,15 @@ On the box with the GPU:
 
 ```bash
 git clone https://github.com/cmoalem/gpu-model && cd gpu-model
-./install.sh            # CLI -> ~/.local/bin, engine list -> ~/.config/gpu-model/engines.conf
-$EDITOR ~/.config/gpu-model/engines.conf
+./install.sh            # just puts gpu-model on PATH
+gpu-model --help        # works immediately: it has a built-in engine list
 ```
 
-One line per engine, six fields:
+The built-in list is the reference box, filtered to the units that exist on
+yours, so a fresh install shows what is actually installable rather than eight
+rows pointing at units you never had. To use your own engines, write one line
+each — six fields — to `~/.config/gpu-model/engines.conf`, which replaces the
+built-in list entirely:
 
 ```
 toggle|unit|served-model-id|readiness-path|label|aliases
@@ -45,7 +49,10 @@ exl3|exl3.service|qwen3.8-27b-exl3-4.0bpw|/v1/models|EXL3 27B 4.0bpw|-
 strata|strata.service|qwen3.8-flash-next-iq3_s|/health|Flash-Next IQ3_S|iq3s
 ```
 
-Then write the units from `examples/systemd/`, and:
+`gpu-model config` prints the built-in list ready to save and edit
+(`gpu-model config > ~/.config/gpu-model/engines.conf`); `examples/engines.conf`
+is the same file with the settings explained. With a list in place — yours or
+the built-in one — write the units from `examples/systemd/`, and:
 
 ```bash
 systemctl --user daemon-reload
@@ -68,7 +75,8 @@ gpu-model <toggle>   stop every other engine, start this one, poll until it answ
 gpu-model status     one line per engine (state, start time), then VRAM / power / temperature
 gpu-model stop       stop every engine, print the freed VRAM
 gpu-model check      verify the single-tenant rule holds in the units themselves
-gpu-model --help     the engine table, generated from your config
+gpu-model config     print the engine list this box uses, ready to save and edit
+gpu-model --help     the engine table, generated from that list
 ```
 
 `status` prints exactly this — the widget parses it:

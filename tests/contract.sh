@@ -24,6 +24,15 @@ CONF
 GPU_MODEL_CONFIG="$tmp/engines.conf" "$here/bin/gpu-model" --help >"$tmp/help.txt"
 GPU_MODEL_CONFIG="$tmp/engines.conf" "$here/bin/gpu-model" status >"$tmp/status.txt"
 
+# No list file at all: --help and --version must still work, because the widget
+# runs --help on every open and a fresh install has no config yet.
+GPU_MODEL_CONFIG="$tmp/absent.conf" "$here/bin/gpu-model" --version >/dev/null
+GPU_MODEL_CONFIG="$tmp/absent.conf" "$here/bin/gpu-model" --help >/dev/null
+if ! GPU_MODEL_CONFIG="$tmp/absent.conf" "$here/bin/gpu-model" config | grep -q '^[a-z0-9][a-z0-9-]*|.*\.service|'; then
+  echo "FAIL no config: 'config' printed no engine lines" >&2
+  exit 1
+fi
+
 # The CLI also has to survive the first minute after install, when the engine
 # list exists but is still all comments.
 printf '# nothing yet\n' >"$tmp/empty.conf"

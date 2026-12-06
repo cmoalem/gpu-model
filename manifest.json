@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "chafik.gpu-models",
   "name": "GPU models",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "chafik",
   "license": "MIT",
   "description": "Which model engine is live on a single-GPU box, and a popup to switch it.",
