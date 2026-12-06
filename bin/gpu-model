@@ -24,7 +24,8 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
 names=() units=() models=() paths=() labels=() aliases=()
 declare -A index_of=() alias_of=()
-CONFIG_OK=0
+CONFIG_OK=0     # the file exists and parses
+CONFIG_EMPTY=0  # ... but has no engines in it yet
 
 die() { echo "gpu-model: $*" >&2; exit 1; }
 
@@ -36,10 +37,14 @@ trim() {
 }
 
 require_config() {
-  if (( CONFIG_OK )); then return 0; fi
-  die "no engine list at $CONFIG
+  if (( ! CONFIG_OK )); then
+    die "no engine list at $CONFIG
   copy examples/engines.conf there and add one line per engine,
   or point GPU_MODEL_CONFIG at your own file"
+  fi
+  if (( CONFIG_EMPTY )); then
+    die "$CONFIG: no engines defined - uncomment one line per engine"
+  fi
 }
 
 load_config() {
@@ -93,7 +98,7 @@ load_config() {
     fi
   done <"$CONFIG"
 
-  (( ${#names[@]} > 0 )) || die "$CONFIG: no engines defined (every line is a comment?)"
+  if (( ${#names[@]} == 0 )); then CONFIG_EMPTY=1; fi
 }
 
 # Widths are measured, not assumed: a long model id widens its column instead of
@@ -151,9 +156,15 @@ notes:
     not that the unit started
   - a unit that is already running is left alone; after changing a unit's port
     or config, stop it first
-  - any HTTP answer counts as up, 401 included: an engine that wants its key
+  - any HTTP answer counts as up, 401 included: an engine that wants a key
     has still loaded
 EOF
+
+  if (( CONFIG_OK && CONFIG_EMPTY )); then
+    echo
+    echo "no engines yet: $CONFIG exists but every line is a comment."
+    echo "uncomment one line per engine, starting with examples/engines.conf."
+  fi
 }
 
 usage() {
