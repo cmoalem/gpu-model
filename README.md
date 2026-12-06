@@ -204,6 +204,17 @@ What is different here: several *different engines* behind one port and one
 served-model contract, a CLI that is the single source of truth, and a bar widget
 that can drive a box over ssh.
 
+## Testing
+
+```bash
+bash tests/contract.sh
+```
+
+It runs the CLI against a fixture engine list and feeds that output to both
+`Model.js` files. A naming-table-only `Model.js` (no `parseHelp`) or a column
+that collapsed into a single space fails here, instead of showing an empty popup
+on the bar.
+
 ## Requirements
 
 **Box:** Linux, systemd user units, one NVIDIA GPU. `nvidia-smi` is only used for
