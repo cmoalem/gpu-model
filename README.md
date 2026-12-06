@@ -32,7 +32,7 @@ which is why it can drive a box on the other side of the room.
 On the box with the GPU:
 
 ```bash
-git clone https://github.com/<you>/gpu-model && cd gpu-model
+git clone https://github.com/cmoalem/gpu-model && cd gpu-model
 ./install.sh            # CLI -> ~/.local/bin, engine list -> ~/.config/gpu-model/engines.conf
 $EDITOR ~/.config/gpu-model/engines.conf
 ```
@@ -57,7 +57,7 @@ gpu-model exl3       # stop the rest, start this, wait until it answers
 On the desktop (Omarchy):
 
 ```bash
-omarchy plugin add https://github.com/<you>/gpu-model --enable
+omarchy plugin add https://github.com/cmoalem/gpu-model --enable
 omarchy bar set chafik.gpu-models box gpu-box     # the ssh host; empty or "local" = this machine
 ```
 
