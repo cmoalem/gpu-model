@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+# gpu-model - hand a single GPU to exactly one inference engine.
+#
+# Every engine is a systemd USER unit that serves an OpenAI-compatible API on
+# the same port, so clients never change: the served model id tells them which
+# engine is up. This starts one, stops the rest, and waits for it to answer.
+#
+# The engine list is not in this file. It is in $GPU_MODEL_CONFIG, one line per
+# engine; adding an engine means a line there and a Conflicts= drop-in on the
+# other units. `gpu-model check` verifies the second half, because this script
+# cannot stop a unit somebody started by hand.
+set -euo pipefail
+
+VERSION="1.0.0"
+CONFIG="${GPU_MODEL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/gpu-model/engines.conf}"
+PORT=8888
+TIMEOUT=480
+HOST=127.0.0.1
+
+# A user unit needs the session bus. Over ssh - or from a bar widget holding a
+# pipe instead of a terminal - nothing exports this, and systemctl --user fails
+# with "Failed to connect to bus", so it is the one thing that has to be set.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+names=() units=() models=() paths=() labels=() aliases=()
+declare -A index_of=() alias_of=()
+CONFIG_OK=0
+
+die() { echo "gpu-model: $*" >&2; exit 1; }
+
+trim() {
+  local s=${1-}
+  s=${s#"${s%%[![:space:]]*}"}
+  s=${s%"${s##*[![:space:]]}"}
+  printf '%s' "$s"
+}
+
+require_config() {
+  if (( CONFIG_OK )); then return 0; fi
+  die "no engine list at $CONFIG
+  copy examples/engines.conf there and add one line per engine,
+  or point GPU_MODEL_CONFIG at your own file"
+}
+
+load_config() {
+  if [[ ! -r $CONFIG ]]; then return 0; fi
+  CONFIG_OK=1
+
+  local line name unit model path label alias n=0 a
+  local -a parts
+  while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
+    line=${line%$'\r'}
+    line=$(trim "$line")
+    if [[ -z $line || ${line:0:1} == "#" ]]; then continue; fi
+
+    # Settings: key = value, anywhere in the file.
+    if [[ $line =~ ^([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*(.*)$ ]]; then
+      case ${BASH_REMATCH[1]} in
+        port)    PORT=$(trim "${BASH_REMATCH[2]}") ;;
+        timeout) TIMEOUT=$(trim "${BASH_REMATCH[2]}") ;;
+        host)    HOST=$(trim "${BASH_REMATCH[2]}") ;;
+        *) die "$CONFIG:$n: unknown setting '${BASH_REMATCH[1]}' (port, timeout, host)" ;;
+      esac
+      continue
+    fi
+
+    # Engines: toggle|unit|served-model-id|readiness-path|label|aliases
+    IFS='|' read -r name unit model path label alias <<<"$line"
+    name=$(trim "$name"); unit=$(trim "$unit"); model=$(trim "$model")
+    path=$(trim "$path"); label=$(trim "$label"); alias=$(trim "$alias")
+
+    [[ $name =~ ^[a-z0-9][a-z0-9._-]*$ ]] || die "$CONFIG:$n: bad toggle name '$name' (lowercase, digits, . _ -)"
+    [[ $unit == *.service ]] || die "$CONFIG:$n: '$unit' is not a .service unit"
+    [[ -n $model ]] || die "$CONFIG:$n: no served model id for '$name'"
+    [[ $path == /* ]] || die "$CONFIG:$n: readiness path must start with / (got '$path')"
+    [[ -z ${index_of[$name]:-} ]] || die "$CONFIG:$n: '$name' is listed twice"
+
+    index_of[$name]=${#names[@]}
+    names+=("$name"); units+=("$unit"); models+=("$model")
+    paths+=("$path"); labels+=("${label:-$name}"); aliases+=("${alias:--}")
+
+    if [[ $alias != "-" && -n $alias ]]; then
+      IFS=',' read -r -a parts <<<"$alias"
+      for a in "${parts[@]}"; do
+        a=$(trim "$a")
+        if [[ -z $a ]]; then continue; fi
+        if [[ -n ${alias_of[$a]:-} && ${alias_of[$a]} != "$name" ]]; then
+          die "$CONFIG:$n: alias '$a' is used by '${alias_of[$a]}' as well"
+        fi
+        alias_of[$a]=$name
+      done
+    fi
+  done <"$CONFIG"
+
+  (( ${#names[@]} > 0 )) || die "$CONFIG: no engines defined (every line is a comment?)"
+}
+
+# Widths are measured, not assumed: a long model id widens its column instead of
+# collapsing the two-space gap the widget parses on.
+show_help() {
+  local idw=10 mw=5 lw=11 i d_id d_m d_l extra
+  for i in "${!names[@]}"; do
+    if (( ${#names[i]} > idw )); then idw=${#names[i]}; fi
+    if (( ${#models[i]} > mw )); then mw=${#models[i]}; fi
+    if (( ${#labels[i]} > lw )); then lw=${#labels[i]}; fi
+  done
+  printf -v d_id '%*s' "$idw" ''; d_id=${d_id// /-}
+  printf -v d_m '%*s' "$mw" '';   d_m=${d_m// /-}
+  printf -v d_l '%*s' "$lw" '';   d_l=${d_l// /-}
+
+  cat <<EOF
+gpu-model $VERSION - hand a single GPU to exactly one inference engine
+
+usage: gpu-model <toggle> | status | stop | check | --help
+
+engines - each one is a systemd user unit serving an OpenAI-compatible API on
+port $PORT, so a client never changes: the served model id says what is up.
+
+EOF
+
+  printf '  %-*s  %-*s  %-*s  %s\n' "$idw" "toggle" "$mw" "model" "$lw" "what it is" "comment"
+  printf '  %s  %s  %s  %s\n' "$d_id" "$d_m" "$d_l" "-------"
+  if (( CONFIG_OK )); then
+    for i in "${!names[@]}"; do
+      extra="-"
+      if [[ ${aliases[i]} != "-" ]]; then extra="aliases: ${aliases[i]}"; fi
+      printf '  %-*s  %-*s  %-*s  %s\n' \
+        "$idw" "${names[i]}" "$mw" "${models[i]}" "$lw" "${labels[i]}" "$extra"
+    done
+  else
+    printf '  %-*s  %-*s  %-*s  %s\n' "$idw" "-" "$mw" "-" "$lw" "(none configured)" "-"
+  fi
+
+  cat <<EOF
+
+other commands:
+  status      one line per engine with its state and start time, then GPU memory, power, temperature
+  stop        stop every engine and print the freed VRAM
+  check       verify every unit Conflicts= every other one (the single-tenant rule)
+  --help, -h  this text
+
+config      $CONFIG
+            toggle|unit|served-model-id|readiness-path|label|aliases
+            settings: port=$PORT  timeout=$TIMEOUT  host=$HOST
+
+notes:
+  - the GPU is single-tenant: starting one engine stops the others (mutual
+    Conflicts= on the units; "gpu-model check" verifies that)
+  - readiness is polled before this returns, so "ready" means the API answers,
+    not that the unit started
+  - a unit that is already running is left alone; after changing a unit's port
+    or config, stop it first
+  - any HTTP answer counts as up, 401 included: an engine that wants its key
+    has still loaded
+EOF
+}
+
+usage() {
+  local t
+  {
+    echo "usage: gpu-model <toggle> | status | stop | check | --help"
+    printf 'toggles:'
+    for t in "${names[@]}"; do printf ' %s' "$t"; done
+    echo
+  } >&2
+  exit 2
+}
+
+http_code() {  # url -> the HTTP status, or 000 when nothing answered
+  curl -s -o /dev/null -m 3 -w '%{http_code}' "$1" 2>/dev/null || true
+}
+
+wait_http() {  # url label limit unit
+  local url=$1 label=$2 limit=${3:-480} unit=${4:-} waited=0 code
+  while :; do
+    code=$(http_code "$url")
+    if [[ -n $code && $code != "000" ]]; then
+      echo ">> $label is ready (HTTP $code, $url)"
+      return 0
+    fi
+    if [[ -n $unit ]] && ! systemctl --user is-active --quiet "$unit"; then
+      echo "!! $label: $unit stopped before answering - systemctl --user status $unit" >&2
+      return 1
+    fi
+    if (( waited >= limit )); then
+      echo "!! $label did not answer within ${limit}s - systemctl --user status ${unit:-it}" >&2
+      return 1
+    fi
+    sleep 2
+    waited=$((waited + 2))
+  done
+}
+
+gpu_line() {  # VRAM in use, board power, die temperature - one line, if there is an nvidia-smi
+  command -v nvidia-smi >/dev/null 2>&1 || return 0
+  local line m p t
+  line=$(nvidia-smi --query-gpu=memory.used,power.draw,temperature.gpu \
+           --format=csv,noheader,nounits 2>/dev/null | head -n1) || return 0
+  [[ -n $line ]] || return 0
+  IFS=',' read -r m p t <<<"$line"
+  if [[ $m =~ ^[0-9.]+$ && $p =~ ^[0-9.]+$ && $t =~ ^[0-9.]+$ ]]; then
+    printf '%.0f MiB used · %.1f W · %.0f °C\n' "$m" "$p" "$t"
+  else
+    printf '%s\n' "$line"
+  fi
+}
+
+do_start() {
+  local target=$1
+  local i=${index_of[$target]}
+  local mine=${units[i]}
+  local url="http://$HOST:$PORT${paths[i]}"
+  local label=${labels[i]}
+  local j
+
+  echo ">> freeing the GPU: stopping the other engines"
+  for j in "${!units[@]}"; do
+    if [[ ${units[j]} == "$mine" ]]; then continue; fi
+    systemctl --user stop "${units[j]}" >/dev/null 2>&1 || true
+  done
+
+  echo ">> starting $target ($mine)"
+  systemctl --user start "$mine"
+  wait_http "$url" "$label" "$TIMEOUT" "$mine"
+  systemctl --user is-active "$mine"
+  gpu_line
+}
+
+do_stop() {
+  local stopped=0 i
+  for i in "${!units[@]}"; do
+    if systemctl --user is-active --quiet "${units[i]}"; then
+      echo ">> stopping ${names[i]}"
+      systemctl --user stop "${units[i]}"
+      stopped=$((stopped + 1))
+    fi
+  done
+  if (( stopped == 0 )); then echo ">> nothing was running"; fi
+  sleep 2
+  gpu_line
+}
+
+do_status() {
+  local i ts
+  for i in "${!units[@]}"; do
+    ts=$(systemctl --user show -p ActiveEnterTimestamp --value "${units[i]}" 2>/dev/null || true)
+    # "since -" rather than nothing: an engine that never started still reads as
+    # a row, and the widget treats a "since" line as the box answering at all.
+    printf '%-12s %-10s since %s\n' "${names[i]}" \
+      "$(systemctl --user is-active "${units[i]}" 2>/dev/null || true)" \
+      "${ts:--}"
+  done
+  gpu_line
+}
+
+do_check() {
+  local bad=0 i j conflicts
+  for i in "${!units[@]}"; do
+    conflicts=$(systemctl --user show -p Conflicts --value "${units[i]}" 2>/dev/null || true)
+    for j in "${!units[@]}"; do
+      if (( i == j )); then continue; fi
+      # shellcheck disable=SC2086  # Conflicts= is a whitespace-separated list
+      if ! printf '%s\n' $conflicts | grep -qx "${units[j]}"; then
+        echo "!! ${names[i]} (${units[i]}) does not Conflicts=${units[j]}" >&2
+        echo "   starting both by hand can leave two engines on one GPU" >&2
+        bad=1
+      fi
+    done
+  done
+  if (( bad == 0 )); then
+    echo ">> every unit conflicts with every other one: single-tenant holds"
+  fi
+  return "$bad"
+}
+
+load_config
+
+case "${1:-status}" in
+  -h|--help|help) show_help ;;
+  -V|--version)   echo "gpu-model $VERSION" ;;
+  status)         require_config; do_status ;;
+  stop)           require_config; do_stop ;;
+  check)          require_config; do_check ;;
+  *)
+    arg=${1:-}
+    if [[ -n ${index_of[$arg]:-} ]]; then
+      do_start "$arg"
+    elif [[ -n ${alias_of[$arg]:-} ]]; then
+      do_start "${alias_of[$arg]}"
+    else
+      usage
+    fi
+    ;;
+esac

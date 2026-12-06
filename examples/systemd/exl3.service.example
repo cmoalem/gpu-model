@@ -1,0 +1,37 @@
+# An engine behind a start script (EXL3 / exllamav3 kit). Copy to
+# ~/.config/systemd/user/exl3.service and fix the paths.
+#
+# %h is your home directory; systemd expands it in every field, so this file
+# works for whoever installs it.
+
+[Unit]
+Description=EXL3 (exllamav3) OpenAI-compatible server on :8888
+After=network-online.target
+Wants=network-online.target
+# Models on a separate disk? Keep these two and delete the ExecStartPre below.
+RequiresMountsFor=/mnt/models
+After=mnt-models.mount
+# EDIT: every OTHER engine's unit.
+Conflicts=strata.service llama-server.service vllm.service
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=exec
+WorkingDirectory=%h/exl3-kit
+# The kit's own venv first, so `python` in start.sh is the right one.
+Environment=PATH=%h/exl3-kit/.venv/bin:/usr/local/bin:/usr/bin:/bin
+# Fail fast and legibly if the weights are not mounted, instead of loading a
+# model from a half-mounted directory.
+ExecStartPre=/bin/sh -c 'test -d /mnt/models/exl3 || { echo "FATAL: /mnt/models/exl3 missing - is it mounted?"; exit 1; }'
+ExecStart=/bin/bash %h/exl3-kit/linux/start.sh
+# Closed stdin: the kit's model picker falls back to the profile pinned in .env
+# instead of waiting for a keystroke.
+StandardInput=null
+Restart=on-failure
+RestartSec=120
+TimeoutStopSec=60
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,8 @@
+# editors and OS clutter
+.DS_Store
+*~
+*.swp
+
+# local backups of the CLI while editing it
+*.bak-*
+*.bak

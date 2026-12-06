@@ -1,0 +1,31 @@
+# An engine whose API is a python front (Strata, or any server.py on the port).
+# Copy to ~/.config/systemd/user/strata.service and fix the paths.
+#
+# Type=simple rather than exec: the front stays in the foreground and supervises
+# the engine as a child, so the unit's lifetime is the front's lifetime.
+
+[Unit]
+Description=Strata (Qwen3.8-Flash-Next IQ3_S) on :8888
+After=network-online.target
+After=mnt-models.mount
+RequiresMountsFor=/mnt/models
+# EDIT: every OTHER engine's unit.
+Conflicts=exl3.service llama-server.service vllm.service
+StartLimitBurst=3
+StartLimitIntervalSec=600
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/Strata
+# The engine's own build on PATH, ahead of anything else.
+Environment=PATH=%h/src/Strata/build/bin:/usr/local/bin:/usr/bin:/bin
+Environment=CUDA_VISIBLE_DEVICES=0
+ExecStart=%h/src/Strata/terminal/.venv/bin/python terminal/serve/server.py \
+  --engine strata --config %h/.config/strata/launch/iq3s.json --port 8888
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=120
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=default.target

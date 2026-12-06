@@ -1,0 +1,32 @@
+# The smallest unit that works with gpu-model - copy to
+# ~/.config/systemd/user/llama-server.service and edit the three marked lines.
+#
+# llama-server is already an OpenAI-compatible API, so this is the whole engine.
+# Everything else on the GPU is stopped by gpu-model; Conflicts= is what makes
+# that hold when somebody starts a unit by hand.
+
+[Unit]
+Description=llama.cpp server (Qwen3 Coder 30B) on :8888
+After=network-online.target
+Wants=network-online.target
+# EDIT: every OTHER engine's unit. One line, space-separated.
+Conflicts=exl3.service strata.service vllm.service
+# A failed load must not hot-loop the GPU.
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=exec
+# EDIT: the binary and the weights.
+ExecStart=/usr/bin/llama-server -m /mnt/models/qwen3-coder-30b.gguf \
+  --host 0.0.0.0 --port 8888 --n-gpu-layers 99 --ctx-size 32768 --parallel 1
+Restart=on-failure
+RestartSec=120
+# model unload and VRAM release take a few seconds
+TimeoutStopSec=60
+# 1024 fds starves a large prefill: EMFILE during warmup collapses the CUDA
+# context instead of erroring cleanly.
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,17 @@
+# Wait for the weights at boot instead of failing on them.
+#
+#   ~/.config/systemd/user/<unit>.service.d/20-wait-for-mount.conf
+#
+# A USER unit cannot order after a system mount: /mnt/models is not in its
+# ordering graph, so RequiresMountsFor= alone races a slow disk at login. The
+# obvious guard - an ExecStartPre that tests the path and exits 1 - is worse
+# than waiting: it spends StartLimitBurst, and the unit then sits in "failed"
+# for the whole StartLimitIntervalSec, so nothing brings the model back when
+# the disk does arrive.
+#
+# This waits up to 120 s, and only then fails. Two ExecStartPre= lines on
+# purpose: the first clears the unit's own, the second installs this one.
+
+[Service]
+ExecStartPre=
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do [ -f /mnt/models/exl3/config.json ] && exit 0; sleep 2; done; echo "weights missing on /mnt/models after 120 s" >&2; exit 1'

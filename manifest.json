@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "chafik.gpu-models",
+  "name": "GPU models",
+  "version": "1.0.0",
+  "author": "chafik",
+  "license": "MIT",
+  "description": "Which model engine is live on a single-GPU box, and a popup to switch it.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "GPU models",
+    "description": "Shows the engine serving on a box and switches engines with gpu-model",
+    "category": "AI",
+    "aliases": ["gpu", "models", "gpu-model"],
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

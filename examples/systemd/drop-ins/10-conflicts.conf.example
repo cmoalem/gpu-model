@@ -1,0 +1,15 @@
+# Drop-in for every OTHER engine when gpu-model gains one.
+#
+#   ~/.config/systemd/user/<their-unit>.service.d/10-conflicts.conf
+#
+# A drop-in ADDS to the existing Conflicts= - it does not replace it, so one
+# line per new engine is enough. Without this, `gpu-model <new>` stops the old
+# engine but a hand-started `systemctl --user start` can leave both loaded and
+# the second one dies on a CUDA OOM that looks like a model problem.
+#
+# After adding it:
+#   systemctl --user daemon-reload
+#   gpu-model check
+
+[Unit]
+Conflicts=my-new-engine.service
