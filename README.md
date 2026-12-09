@@ -18,6 +18,7 @@ This is the setup that removes it. Three pieces, each useful on its own:
 |---|---|
 | [`bin/gpu-model`](bin/gpu-model) | one command that hands the GPU to exactly one engine, and waits until its API answers |
 | [`examples/systemd/`](examples/systemd) | the unit patterns that make "exactly one" hold, including the two boot traps that cost real time |
+| [`tools/picker-refresh.py`](tools/picker-refresh.py) | optional: keeps a Hermes model picker's row in step with the box's engine list |
 | this folder | an Omarchy bar widget: which engine is live, and a popup to switch it |
 
 ## The one rule everything is built on
@@ -134,12 +135,17 @@ becomes a GPU hot-loop.
 A chip in the bar with the live engine's name, dimmed when nothing is loaded.
 
 - **Left click** opens the popup, **right click** refreshes, **middle click** closes.
-- **`↑`/`↓`** (or `k`/`j`) walk the engines, then Refresh and Stop all; **`⏎`**
-  runs the highlighted row; **`esc`** closes; **`r`** refreshes. Hovering a row
-  moves the cursor to it.
+- **`↑`/`↓`** (or `k`/`j`) walk the engines, then Refresh, Sync picker and Stop
+  all; **`⏎`** runs the highlighted row; **`esc`** closes; **`r`** refreshes.
+  Hovering a row moves the cursor to it.
 - One row per engine: a filled dot for the live one, its label, the served model
   id, and its state — `running` once the API answers, `starting…` while it loads,
   `stopped` otherwise.
+- **Rows can carry a picker's naming.** If `picker-refresh --ids` is on the box
+  (below), each row is drawn with the same label the Hermes Desktop picker
+  renders for that engine — `Strata:qwen4-35b-a3b-q6_k_xl` → `Strata:Qwen4 35B
+  A3B Q6` on the main line, the picker id underneath. No `picker-refresh`, no
+  ledger: rows keep the CLI's own names and nothing else changes.
 - Switching runs `gpu-model <id>` on the box and holds until the new engine
   answers (a minute, longer cold). **Stop all** asks for a second click.
 
@@ -163,6 +169,37 @@ omarchy-shell chafik.gpu-models refresh
 omarchy-shell chafik.gpu-models ids     # what the card believes the engines are
 omarchy-shell chafik.gpu-models state   # local live=tensorfold serving=... gpu=...
 ```
+
+### Optional: keep a Hermes model picker in step
+
+Hermes' Desktop picker is a hand-curated list (`providers.<slug>.models` in
+`~/.hermes/config.yaml`), because the ids served on the wire are not the ids you
+want to read. [`tools/picker-refresh.py`](tools/picker-refresh.py) reconciles
+that list with the box's `engines.conf` and unit list; the widget only *reads*
+from it and offers the write as one action. It is a standalone script (needs
+PyYAML, re-execs itself to find an interpreter that has it) and knows nothing
+about this widget — take the `--ids`/`--json` half away and the rest still
+works.
+
+The widget talks to it through two read-only calls and one action:
+
+```bash
+picker-refresh --ids            # {"toggles": {"<toggle>": {"id": "<Picker:model>", ...}}, "picker": true}
+picker-refresh --ids --local    # same, without the ssh hop (run it on the box)
+picker-refresh --host <box> --json   # the Sync picker action; one JSON result object
+```
+
+`picker` in the `--ids` reply says whether *this* machine has a provider row to
+write, and the **Sync picker** button is only offered when it is `true` — a box
+that merely watches the GPU has nothing to sync. The action runs on the machine
+the bar is on (the picker lives there), never on the GPU box: `--host <box>` when
+`box` is remote, `--local` when this machine *is* the box.
+
+The naming rules are not duplicated here: `Model.js` ports
+`modelDisplayParts`/`displayModelName` from Hermes' own
+`apps/desktop/src/lib/model-status-label.ts`, so a row cannot read differently in
+the two surfaces. Two arms that serve the same id through different engines (a
+`-loop` build) need distinct ids in the picker, or their labels collapse.
 
 ### The widget's contract with the CLI
 
