@@ -31,8 +31,18 @@ BarWidget {
   property string actionError: ""
   property bool confirmingStop: false
   // Where the keyboard cursor sits: 0..rows-1 are the engines, then Refresh,
-  // then Stop all (only while it is on offer).
+  // then Sync picker, then Stop all (only while it is on offer).
   property int cursor: 0
+
+  // Picker naming comes from `picker-refresh --ids` on THIS machine — the same
+  // ledger the Hermes Desktop picker is written from, so a row here and a row
+  // there can never carry different names. Empty until the first read (and on a
+  // box without Hermes): rows then fall back to Model.js / the CLI's help text.
+  property var pickerIds: ({})
+  property bool pickerAvailable: true
+  // One line of feedback from the last "Sync picker" run.
+  property string pickerNote: ""
+  property bool syncBusy: false
 
   // Which machine holds the card: empty or "local" runs gpu-model here (the box
   // itself), any other value is reached over ssh. Set per bar entry in shell.json:
@@ -62,8 +72,9 @@ BarWidget {
 
   readonly property bool canStop: root.up || root.busy
   readonly property int refreshIndex: root.rows.length
-  readonly property int stopIndex: root.rows.length + 1
-  readonly property int focusableCount: root.rows.length + (root.canStop ? 2 : 1)
+  readonly property int syncIndex: root.rows.length + 1
+  readonly property int stopIndex: root.rows.length + 2
+  readonly property int focusableCount: root.rows.length + (root.canStop ? 3 : 2)
 
   // What `gpu-model --help` says each toggle is, so a toggle added to or taken
   // out of the script reflects here with no edit to this file. Empty until the
@@ -79,7 +90,7 @@ BarWidget {
     var answered = Object.keys(states).length > 0
     var order = []
     var seen = ({})
-    var id, i
+    var id, i, pid, pentry
 
     for (id in cat) if (!seen[id]) { seen[id] = true; order.push(id) }
     for (id in states) if (!seen[id]) { seen[id] = true; order.push(id) }
@@ -92,10 +103,14 @@ BarWidget {
       var help = cat[id]
       var st = states[id]
       if (st === undefined && answered && !help) continue
+      // Naming is the picker's naming whether or not the picker currently
+      // lists the arm (a disabled arm still has a name in both surfaces).
+      pentry = root.pickerIds[id]
+      pid = (pentry && String(pentry.id || "") !== "") ? String(pentry.id) : ""
       out.push({
         id: id,
-        label: (known && known.label) || id,
-        model: (help && help.model) || (known && known.model) || "",
+        label: Model.pickerLabel(pid) || (known && known.label) || id,
+        model: pid || (help && help.model) || (known && known.model) || "",
         note: (help && help.info) || (known && known.note) || "",
         state: st ? String(st.state) : ""
       })
@@ -117,6 +132,11 @@ BarWidget {
     function close(): void { root.broadcast("close") }
     function toggle(): void { root.broadcast("togglePopup") }
     function refresh(): void { root.broadcast("refresh") }
+    // Rewrite the Hermes picker row from the box's inventory (idempotent).
+    // Broadcast, like open/close: the drawn card can be a different instance
+    // from the one that owns this handler, and a direct call would update a copy
+    // nobody sees (the note then never appears on screen).
+    function sync(): void { root.broadcast("syncPicker") }
     function use(engine: string): void { root.switchTo(engine) }
     // What the card currently believes the toggles are — the quickest way to
     // see a gpu-model change land without opening the card.
@@ -128,6 +148,9 @@ BarWidget {
         + " live=" + (root.live || "-")
         + " serving=" + (root.served || "-")
         + " gpu=" + (root.gpuLine || "-")
+        + " picker=" + (root.pickerAvailable
+            ? Object.keys(root.pickerIds).length + " ids" + (root.pickerNote ? " \u00b7 " + root.pickerNote : "")
+            : "not installed")
     }
     function setEngine(engine: string): void { root.switchTo(engine) }
   }
@@ -158,6 +181,7 @@ BarWidget {
   function refresh() {
     if (!statusProc.running) statusProc.running = true
     root.readCatalog()
+    if (root.popupOpen) root.readPickerIds()
   }
 
   function probe() {
@@ -170,6 +194,7 @@ BarWidget {
     confirmingStop = false
     cursor = Math.max(0, root.liveIndex())
     root.readCatalog()
+    root.readPickerIds()
     refresh()
     probe()
   }
@@ -202,6 +227,7 @@ BarWidget {
     var at = Math.max(0, Math.min(root.cursor, root.focusableCount - 1))
     if (at < root.rows.length) root.switchTo(String(root.rows[at].id))
     else if (at === root.refreshIndex) { root.refresh(); root.probe() }
+    else if (at === root.syncIndex) root.syncPicker()
     else root.stopAll()
   }
 
@@ -227,6 +253,26 @@ BarWidget {
     actionId = "stop"
     actionProc.command = root.boxCommand(["gpu-model", "stop"], 60)
     actionProc.running = true
+  }
+
+  // The picker ids this machine's Hermes lists — read from the same ledger the
+  // Desktop picker is generated from. Local on purpose: the picker is a Hermes
+  // thing, not a thing on the GPU box.
+  function readPickerIds() {
+    if (pickerProc.running) return
+    pickerProc.running = true
+  }
+
+  // Rewrite the Hermes picker from the box's own inventory. Idempotent and
+  // backed up by the script; runs here (the picker list is this machine's).
+  function syncPicker() {
+    if (root.busy || root.syncBusy) return
+    root.pickerNote = ""
+    root.syncBusy = true
+    syncProc.command = root.local
+      ? ["picker-refresh", "--local", "--json"]
+      : ["picker-refresh", "--host", root.box, "--json"]
+    syncProc.running = true
   }
 
   // Which engine is live, from the box itself rather than the API, so this
@@ -258,6 +304,67 @@ BarWidget {
       if (exitCode !== 0) return
       var parsed = Model.parseHelp(String(catalogOut.text || ""))
       if (Object.keys(parsed).length > 0) root.catalog = parsed
+    }
+  }
+
+  // `picker-refresh --ids` is local, so it runs on every open without a hop and
+  // a missing script (exit 127 on some other box) simply turns the rows back to
+  // their CLI names.
+  Process {
+    id: pickerProc
+    command: ["picker-refresh", "--ids"]
+    stdout: StdioCollector { id: pickerOut; waitForEnd: true }
+    onExited: function(exitCode) {
+      var text = String(pickerOut.text || "")
+      if (exitCode !== 0 || text.indexOf("{") < 0) {
+        root.pickerAvailable = false
+        root.pickerIds = ({})
+        return
+      }
+      try {
+        var json = JSON.parse(text)
+        root.pickerAvailable = true
+        root.pickerIds = json && json.toggles ? json.toggles : ({})
+      } catch (e) {
+        root.pickerAvailable = false
+        root.pickerIds = ({})
+      }
+    }
+  }
+
+  // "Sync picker": rewrites providers.localmycube.models from the box's own
+  // engines.conf + unit list, then re-reads the names it just wrote.
+  Process {
+    id: syncProc
+    stdout: StdioCollector { id: syncOut; waitForEnd: true }
+    stderr: StdioCollector { id: syncErr; waitForEnd: true }
+    onExited: function(exitCode) {
+      root.syncBusy = false
+      var text = String(syncOut.text || "").replace(/\s+$/, "")
+      var cut = text.lastIndexOf("\n")
+      var line = cut >= 0 ? text.slice(cut + 1) : text
+      var res = null
+      try { res = JSON.parse(line) } catch (e) { res = null }
+      if (!res) {
+        var err = String(syncErr.text || "").replace(/^\s+|\s+$/g, "")
+        root.pickerNote = err !== "" ? err.split("\n")[0]
+          : (exitCode === 127 ? strings.t("pickerMissing") : "picker-refresh: exit " + exitCode)
+        return
+      }
+      if (!res.ok) {
+        root.pickerNote = strings.t("pickerFailed").arg(String(res.error || ("exit " + exitCode)))
+        return
+      }
+      var added = (res.added || []).length
+      var removed = (res.removed || []).length
+      var bits = []
+      if (added > 0) bits.push("+" + added)
+      if (removed > 0) bits.push("\u2212" + removed)
+      if (res.default_changed) bits.push(strings.t("pickerDefault"))
+      root.pickerNote = bits.length === 0
+        ? strings.t("pickerSynced").arg(res.count)
+        : strings.t("pickerChanged").arg(bits.join(" ")).arg(res.count)
+      root.readPickerIds()
     }
   }
 
@@ -328,6 +435,8 @@ BarWidget {
       if (root.popupOpen) root.probe()
     }
   }
+
+  Component.onCompleted: root.readPickerIds()
 
   BarIconButton {
     id: button
@@ -575,6 +684,33 @@ BarWidget {
         }
 
         Text {
+          id: syncLabel
+          textFormat: Text.PlainText
+          visible: root.pickerAvailable
+          text: root.syncBusy ? strings.t("syncing") : strings.t("syncPicker")
+          color: root.cursor === root.syncIndex || syncMouse.containsMouse
+            ? Commons.Color.accent : Util.alpha(Commons.Color.popups.text, 0.6)
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+          anchors.left: refreshLabel.right
+          anchors.leftMargin: Style.space(14)
+          anchors.verticalCenter: parent.verticalCenter
+
+          MouseArea {
+            id: syncMouse
+            anchors.fill: parent
+            anchors.margins: -Style.space(6)
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onEntered: root.cursor = root.syncIndex
+            onClicked: {
+              root.cursor = root.syncIndex
+              root.syncPicker()
+            }
+          }
+        }
+
+        Text {
           id: stopLabel
           textFormat: Text.PlainText
           visible: root.canStop
@@ -601,6 +737,20 @@ BarWidget {
             }
           }
         }
+      }
+
+      // The panel sizes itself when it opens, so this line is reserved rather
+      // than appearing later: a note typed after the card is up would land
+      // outside its height. A space keeps the slot when there is nothing to say.
+      Text {
+        width: parent.width
+        visible: root.pickerAvailable
+        textFormat: Text.PlainText
+        text: root.pickerNote !== "" ? root.pickerNote : " "
+        color: Util.alpha(Commons.Color.popups.text, 0.62)
+        wrapMode: Text.WordWrap
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
       }
 
       Text {

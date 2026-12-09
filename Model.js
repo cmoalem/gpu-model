@@ -1,16 +1,8 @@
 .pragma library
 
-// Optional friendly names, keyed by the toggle ids `gpu-model --help` prints.
-// Only naming lives here: what is running comes from `gpu-model status` and
-// what each engine serves comes from the CLI's own table, so an engine added
-// to the box shows up (under its own id) without touching this file.
-//
-// A toggle with no entry still works — it just shows its raw id, which is the
-// same thing you would type. Add entries to taste (see examples/Model.js):
-//
-//   { id: "llama-7b", label: "Llama 7B", model: "", note: "" }
-//
-var toggles = []
+// THE WHOLE FILE, with the friendly-name table filled in — from the box this
+// project was written on. Copy it over Model.js to get labels like these;
+// the shipped Model.js is the same file with `var toggles = []
 
 // The table `gpu-model --help` prints:
 //   toggle      model                       what it is            comment
@@ -60,3 +52,124 @@ function parseStatus(text) {
   }
   return result
 }
+
+// ---------------------------------------------------------------------------
+// Picker naming — the SAME convention the Hermes Desktop picker uses
+// (apps/desktop/src/lib/model-status-label.ts: modelDisplayParts /
+// displayModelName), so one arm reads identically in both surfaces:
+//   Strata:qwen4-35b-a3b-q6_k_xl  ->  "Strata:Qwen4 35B A3B Q6"
+// Engine:model is the id the picker stores (`picker-refresh --ids`); the label
+// is what the Desktop renders. Keep this in step with that file.
+
+var VARIANT_TAGS = [
+  [/-fast$/i, "Fast"],
+  [/-flash$/i, "Flash"],
+  [/-thinking$/i, "Thinking"],
+  [/-preview$/i, "Preview"],
+  [/-latest$/i, "Latest"]
+]
+
+var VENDOR_CASING = [
+  [/\bDeepseek\b/g, "DeepSeek"],
+  [/\bGlm\b/g, "GLM"],
+  [/\bMinimax\b/g, "MiniMax"],
+  [/\bOpenai\b/g, "OpenAI"],
+  [/\bErnie\b/g, "ERNIE"],
+  [/\bMimo\b/g, "MiMo"],
+  [/\bBge\b/g, "BGE"],
+  [/\bVl\b/g, "VL"],
+  [/\bIt\b/g, "IT"],
+  [/\bFp8\b/g, "FP8"],
+  [/\bAi\b/g, "AI"]
+]
+
+// `-UD-` is dropped before display so `…-ud-iq4_xs` and `…-iq4_xs` read alike.
+function modelBaseId(model) {
+  var trimmed = String(model || "").replace(/^\s+|\s+$/g, "")
+  var slash = trimmed.lastIndexOf("/")
+  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed
+}
+
+function titleCase(text) {
+  return String(text).replace(/\b\w/g, function(c) { return c.toUpperCase() }).replace(/^\s+|\s+$/g, "")
+}
+
+function applyVendorCasing(text) {
+  var cased = String(text).replace(/\b(a?)(\d+(?:\.\d+)?)b\b/gi, function(m, prefix, size) {
+    return prefix.toUpperCase() + size + "B"
+  })
+  for (var i = 0; i < VENDOR_CASING.length; i++)
+    cased = cased.replace(VENDOR_CASING[i][0], VENDOR_CASING[i][1])
+  return cased
+}
+
+function prettifyBase(base) {
+  if (/^claude-/i.test(base))
+    return applyVendorCasing(titleCase(base.replace(/^claude-/i, "").replace(/(\d)-(?=\d)/g, "$1.").replace(/-/g, " ")))
+  if (/^gpt-/i.test(base))
+    return base.replace(/^gpt-/i, "GPT-")
+  if (/^gemini-/i.test(base))
+    return applyVendorCasing(titleCase(base.replace(/^gemini-/i, "Gemini ").replace(/-/g, " ")))
+  return applyVendorCasing(titleCase(base.replace(/-/g, " ")))
+}
+
+// Trailing variant tag and GGUF quant, in either order.
+function splitTrailingTags(base) {
+  var variant = ""
+  var quant = ""
+  for (var progress = true; progress;) {
+    progress = false
+    if (variant === "") {
+      for (var i = 0; i < VARIANT_TAGS.length; i++) {
+        if (VARIANT_TAGS[i][0].test(base)) {
+          variant = VARIANT_TAGS[i][1]
+          base = base.replace(VARIANT_TAGS[i][0], "")
+          progress = true
+          break
+        }
+      }
+    }
+    if (quant === "") {
+      var m = base.match(/-(?:UD-)?(Q\d(?:_[A-Z0-9]+)*|IQ\d(?:_[A-Z0-9]+)*|F16|BF16)$/i)
+      if (m) {
+        quant = m[1].split("_")[0].toUpperCase()
+        base = base.slice(0, -m[0].length)
+        base = base.replace(/-(?:Instruct|Chat)(?:-\d{4})?$/i, "")
+        progress = true
+      }
+    }
+  }
+  return { base: base, variant: variant, quant: quant }
+}
+
+function modelDisplayParts(model) {
+  var split = splitTrailingTags(modelBaseId(model))
+  var base = split.base
+  var tags = []
+  if (split.variant !== "") tags.push(split.variant)
+  if (split.quant !== "") tags.push(split.quant)
+  var ctx = base.match(/\[(\d+[mk])\]$/i)
+  if (ctx) {
+    tags.push(ctx[1].toUpperCase())
+    base = base.slice(0, -ctx[0].length)
+  }
+  base = base.replace(/-\d{8}$/, "")
+  var name = prettifyBase(base)
+  return { name: name !== "" ? name : (String(model).replace(/^\s+|\s+$/g, "") || "No model"), tag: tags.join(" ") }
+}
+
+function displayModelName(model) {
+  var parts = modelDisplayParts(model)
+  return parts.tag !== "" ? parts.name + " " + parts.tag : parts.name
+}
+
+// "Engine:model" -> "Engine:Name Quant". Anything without the prefix is treated
+// as a bare model id, so a raw served id still renders sensibly.
+function pickerLabel(id) {
+  var text = String(id || "")
+  if (text === "") return ""
+  var colon = text.indexOf(":")
+  if (colon < 0) return displayModelName(text)
+  return text.slice(0, colon) + ":" + displayModelName(text.slice(colon + 1))
+}
+
