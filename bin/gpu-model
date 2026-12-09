@@ -12,7 +12,7 @@
 # because this script cannot stop a unit somebody started by hand.
 set -euo pipefail
 
-VERSION="1.1.0"
+VERSION="1.3.0"
 CONFIG="${GPU_MODEL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/gpu-model/engines.conf}"
 PORT=8888
 TIMEOUT=480
@@ -29,11 +29,11 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 DEFAULT_ENGINES='
 exl3|exl3.service|qwen3.8-27b-exl3-4.0bpw|/v1/models|EXL3 27B 4.0bpw|-
 exl3-abl|exl3-abliterated.service|huihui-qwen3.8-27b-abliterated-exl3-4.0bpw|/v1/models|EXL3 27B abliterated|abl, abliterated
-strata|strata.service|qwen3.8-flash-next-iq3_s|/health|Flash-Next IQ3_S|iq3s
+qwen4-exl3|exl3-qwen4.service|qwen4-35b-a3b-exl3-4.0bpw|/v1/models|Qwen4 35B EXL3|q4
+cyber|exl3-cyber.service|cyber-frost-35b-exl3-4.0bpw|/v1/models|Cyber-Frost 35B EXL3|cf
 maya|maya.service|inkling-2-mini|/health|Maya Inkling|-
 qwen4|strata-qwen4.service|qwen4-35b-a3b-iq4_xs|/v1/models|Qwen4 35B|35b
 qwen4-loop|strata-qwen4-loop.service|qwen4-35b-a3b-ud-iq4_xs|/v1/models|Qwen4 35B Loop|loop
-balanced|strata-balanced.service|qwen4-35b-a3b-balanced|/v1/models|Qwen4 35B Balanced|bal
 tensorfold|tensorfold-fitq.service|Qwen4-35B-A3B-3.20bpw|/health|Qwen4 35B TensorFold|tf, fitq
 '
 

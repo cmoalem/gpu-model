@@ -260,6 +260,13 @@ It runs the CLI against a fixture engine list and feeds that output to both
 that collapsed into a single space fails here, instead of showing an empty popup
 on the bar.
 
+## Two version numbers, on purpose
+
+`bin/gpu-model --version` reports the **CLI's** version (1.3.0); `manifest.json`
+carries the **plugin's** (1.2.0). They ship together but are versioned
+separately, so a box can run a newer CLI than the desktop's widget — the widget
+reads the CLI's `--help` table at run time, which is why that is safe.
+
 ## Requirements
 
 **Box:** Linux, systemd user units, one NVIDIA GPU. `nvidia-smi` is only used for
