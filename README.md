@@ -3,7 +3,7 @@
 **One GPU, many engines, one command — and an Omarchy bar widget that shows which
 engine is loaded.**
 
-![the widget and its popup](screenshot.png?v=1.3.0)
+![the widget and its popup](screenshot.png?v=2)
 
 A single consumer GPU serves one large model at a time. In practice there are
 several engines and several checkpoints — EXL3, llama.cpp, vLLM, Strata, an
@@ -262,7 +262,7 @@ on the bar.
 
 ## One version number, two places
 
-`bin/gpu-model --version` and `manifest.json` carry the **same** version (1.3.0)
+`bin/gpu-model --version` and `manifest.json` carry the **same** version (1.3.1)
 and are bumped together: the plugin ships with the CLI, so a mismatch only ever
 means one of them was updated by hand. Two places exist because Omarchy reads the
 manifest and the box reads the script — keep them equal and `gpu-model --version`
