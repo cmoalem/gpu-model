@@ -3,7 +3,7 @@
 **One GPU, many engines, one command — and an Omarchy bar widget that shows which
 engine is loaded.**
 
-![the widget and its popup](screenshot.png)
+![the widget and its popup](screenshot.png?v=1.3.0)
 
 A single consumer GPU serves one large model at a time. In practice there are
 several engines and several checkpoints — EXL3, llama.cpp, vLLM, Strata, an
