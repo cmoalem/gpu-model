@@ -52,7 +52,10 @@ strata|strata.service|qwen3.8-flash-next-iq3_s|/health|Flash-Next IQ3_S|iq3s
 
 `gpu-model config` prints the built-in list ready to save and edit
 (`gpu-model config > ~/.config/gpu-model/engines.conf`); `examples/engines.conf`
-is the same file with the settings explained. With a list in place — yours or
+is the same file with the settings explained. The path is a default, not a law:
+`GPU_MODEL_CONFIG=/some/other/engines.conf gpu-model status` reads that file
+instead — handy for a second list, a test, or a box whose config lives elsewhere.
+`--help` prints the resolved path, so there is no guessing which one is in force. With a list in place — yours or
 the built-in one — write the units from `examples/systemd/`, and:
 
 ```bash
