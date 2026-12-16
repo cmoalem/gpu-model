@@ -198,6 +198,29 @@ that merely watches the GPU has nothing to sync. The action runs on the machine
 the bar is on (the picker lives there), never on the GPU box: `--host <box>` when
 `box` is remote, `--local` when this machine *is* the box.
 
+Putting the tool on a machine — the widget runs the bare name `picker-refresh`,
+so it must be executable and on PATH *there* (the bar's machine, not the GPU
+box):
+
+```bash
+mkdir -p ~/.hermes/scripts ~/.local/bin
+curl -fsSL https://raw.githubusercontent.com/cmoalem/gpu-model/main/tools/picker-refresh.py \
+  -o ~/.hermes/scripts/picker-refresh.py
+chmod +x ~/.hermes/scripts/picker-refresh.py
+ln -sf ~/.hermes/scripts/picker-refresh.py ~/.local/bin/picker-refresh
+```
+
+It needs `python3` plus PyYAML or ruamel (the re-exec probe finds either), ssh
+access to the box named by `box`, and — the sharp edge — the provider row must
+already exist in `~/.hermes/config.yaml`: the script reconciles
+`providers.localmycube`, it never creates it, and exits "config is untouched"
+on a fresh config. Copy the block shape (name/base_url/discover_models/key_env
+plus a `models:` map) from a machine that has one. Keep exactly one provider
+per endpoint URL: the Desktop picker materializes one row per base_url, so two
+providers pointing at the same URL shadow each other and only the first
+appears in the picker. The script writes its own ledger,
+`~/.hermes/localmycube-picker.json`, and backs the config up before writing.
+
 The naming rules are not duplicated here: `Model.js` ports
 `modelDisplayParts`/`displayModelName` from Hermes' own
 `apps/desktop/src/lib/model-status-label.ts`, so a row cannot read differently in
