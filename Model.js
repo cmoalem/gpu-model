@@ -1,8 +1,10 @@
 .pragma library
 
-// THE WHOLE FILE, with the friendly-name table filled in — from the box this
-// project was written on. Copy it over Model.js to get labels like these;
-// the shipped Model.js is the same file with `var toggles = []
+// THE WHOLE FILE. `toggles` below is the optional friendly-name table: empty
+// in the shipped copy — every row still works, named from `gpu-model --help`;
+// fill it in for labels like "EXL3 27B" (examples/Model.js has a filled one).
+
+var toggles = []
 
 // The table `gpu-model --help` prints:
 //   toggle      model                       what it is            comment
